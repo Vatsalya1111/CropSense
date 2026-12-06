@@ -2,7 +2,7 @@
 @import "leaflet/dist/leaflet.css";
 
 :root {
-  font-family: "Bricolage Grotesque", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
+  font-family: "Open Sans", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
   color: #161922;
   background: #f4efe6;
   font-synthesis: none;
@@ -66,7 +66,9 @@ body {
   background: var(--page-bg);
   color: var(--press-ink);
   font-size: 16px;
-  font-family: "Bricolage Grotesque", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
+  font-family: "Open Sans", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.005em;
+  line-height: 1.5;
   transition: background-color 200ms ease, color 200ms ease;
   position: relative;
 }
@@ -97,7 +99,7 @@ html[data-theme="dark"] .paper-grain {
 /* Editorial Serif */
 .font-serif,
 .editorial-serif {
-  font-family: "Fraunces", Georgia, serif !important;
+  font-family: "Volkhov", "Noto Sans Devanagari", Georgia, serif !important;
 }
 
 /* Headings */
@@ -107,9 +109,9 @@ h3,
 h4,
 .page-heading h2,
 .dashboard-welcome h2 {
-  font-family: "Bricolage Grotesque", "Noto Sans Devanagari", sans-serif;
-  letter-spacing: -0.03em;
-  font-weight: 750;
+  font-family: "Volkhov", "Noto Sans Devanagari", Georgia, serif;
+  letter-spacing: -0.01em;
+  font-weight: 700;
 }
 
 /* Tactile Presswork UI Components */
@@ -257,9 +259,9 @@ input:focus-visible {
 .page-heading h2 {
   color: var(--press-ink);
   font-size: clamp(1.65rem, 4vw, 2.2rem);
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
 }
 
 .page-heading > p {

@@ -42,6 +42,17 @@ export const DashboardPage: React.FC = () => {
     return () => { mounted = false; };
   }, [t]);
 
+  useEffect(() => {
+    let active = true;
+    const refreshIrrigation = () => {
+      irrigationService.getIrrigationRecommendation()
+        .then((next) => { if (active) setIrrigation(next); })
+        .catch(() => undefined);
+    };
+    const interval = window.setInterval(refreshIrrigation, 2000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [t]);
+
   if (loading) {
     return (
       <div className="p-16 text-center">
@@ -125,7 +136,7 @@ export const DashboardPage: React.FC = () => {
               {t('Weather source')}: {t(weather.dataSource)}
             </span>
             <span className="rounded-full border-1.5 border-[#161922] bg-[#f4efe6] px-3 py-1 font-bold text-[#161922] shadow-xs">
-              {t('Soil moisture input')}: {t('Estimated, no sensor connected')}
+              {t('Soil moisture input')}: {t(irrigation.soilMoistureSource)}
             </span>
             <span className="rounded-full border-1.5 border-[#161922] bg-[#f4efe6] px-3 py-1 font-bold text-[#161922] shadow-xs">
               {t('Prediction version')}: {irrigation.modelVersion}
@@ -225,6 +236,10 @@ export const DashboardPage: React.FC = () => {
               <span className="font-mono text-xs font-bold text-[#585c6d] uppercase tracking-wider">
                 {t('Soil Moisture')}
               </span>
+              <span className={`font-mono text-[10px] font-bold uppercase tracking-wide ${irrigation.sensorConnected ? 'text-emerald-700' : 'text-[#858585]'}`}>
+                <span className={`mr-1.5 inline-block h-2 w-2 rounded-full align-middle ${irrigation.sensorConnected ? 'bg-emerald-600 animate-pulse' : 'bg-[#858585]'}`} />
+                {t(irrigation.sensorConnected ? 'Sensor connected' : 'Sensor not connected')}
+              </span>
               <div className="w-8 h-8 rounded-full border-1.5 border-[#161922] bg-[#f4efe6] flex items-center justify-center">
                 <Droplets size={16} className="text-[#2b2f8f]" strokeWidth={2.5} />
               </div>
@@ -233,7 +248,17 @@ export const DashboardPage: React.FC = () => {
               <div className="text-3xl sm:text-4xl font-black text-[#161922] tracking-tight mb-2">
                 {irrigation.soilMoisture}%
               </div>
-              <SoilMoistureBar value={irrigation.soilMoisture} />
+              {irrigation.sensorConnected && irrigation.sensorReading && (
+                <p className="mb-2 font-mono text-[11px] font-semibold text-[#585c6d]">
+                  {t('Sensor signal')}: {irrigation.sensorReading.moisturePercent !== null
+                    ? `${irrigation.sensorReading.moisturePercent}%`
+                    : [
+                      irrigation.sensorReading.rawAdc === null ? null : `ADC ${irrigation.sensorReading.rawAdc}`,
+                      irrigation.sensorReading.voltage === null ? null : `${irrigation.sensorReading.voltage} V`,
+                    ].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              <SoilMoistureBar value={irrigation.soilMoisture} source={irrigation.soilMoistureSource} />
             </div>
           </Link>
         </div>

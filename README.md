@@ -71,11 +71,53 @@ Key backend modules:
 This project is currently an MVP and uses:
 
 - one farmer and farm profile stored in SQLite (`backend/cropsense.sqlite3` by default)
-- estimated soil moisture instead of live sensor input
+- live soil sensor ingestion, with an estimated fallback until sensor calibration is configured
 - transparent rule-based crop advisories, separate from the optional weather correction model
 - a weather correction model that is served only after passing the documented promotion gate; the current evaluation has not passed, so the API keeps raw forecasts
 
 This keeps the system easy to inspect, test, and evolve.
+
+## Arduino soil sensor
+
+The backend accepts one soil sensor for the configured farm. Send an HTTP `POST`
+to `http://<computer-LAN-IP>:8000/api/sensors/soil-moisture` with JSON such as:
+
+```json
+{"deviceId":"field-node","rawAdc":2310,"voltage":1.87}
+```
+
+The response includes the stored reading. The latest 500 readings are kept in
+the same SQLite database as the farm profile. `GET /api/sensors/soil-moisture`
+reports whether a reading arrived in the last 2 minutes. The dashboard shows the
+sensor as disconnected after a backend restart until a new reading arrives, and
+refreshes sensor and irrigation status every 2 seconds. Older readings are not
+used in recommendations. An uncalibrated sensor is shown as connected, while its
+moisture value remains the clearly labeled estimate until calibration is set.
+
+ADC count and voltage are stored as raw device data. To use voltage in
+irrigation and crop-health recommendations, first measure the voltage with the
+probe in dry soil and in thoroughly wet soil, then set these backend environment
+variables before starting it:
+
+```powershell
+$env:CROPSENSE_SENSOR_DRY_VOLTAGE = "<dry voltage>"
+$env:CROPSENSE_SENSOR_WET_VOLTAGE = "<wet voltage>"
+```
+
+The backend then maps the dry reading to 0% and the wet reading to 100%, with a
+linear estimate between them. This is a sensor calibration estimate, not a
+laboratory soil-water measurement. Until calibrated, the backend records the
+readings and continues to label and use the existing estimated fallback. The
+device may instead send a calibrated `moisturePercent` from 0 to 100.
+
+For an Arduino on the same Wi-Fi, start the backend so it listens on the LAN:
+
+```powershell
+python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
+```
+
+Use the computer's LAN IP in the Arduino URL. Keep the backend on a trusted
+local network; this MVP sensor endpoint does not authenticate devices.
 
 The first-run form asks for the farmer's name and contact details, farm location (latitude and longitude), area, crop and growth stage, soil type, and irrigation method. No demo profile is inserted. To store the database elsewhere, set `CROPSENSE_DB_PATH` before starting the backend. The current app stores one profile per installation; shared multi-user access needs authentication and is not enabled.
 

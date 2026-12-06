@@ -150,6 +150,13 @@ def predict(weather: dict, soil_moisture: float, soil_source: str, farm: dict, l
     return {
         "irrigation": {
             "soilMoisture": round(soil_moisture),
+            "soilMoistureSource": (
+                "Live sensor reading"
+                if soil_source == "sensor"
+                else "Estimated, sensor needs calibration"
+                if soil_source == "sensor uncalibrated"
+                else "Estimated, no sensor connected"
+            ),
             "irrigationStatus": status,
             "recommendedAction": action,
             "recommendedTime": timing,

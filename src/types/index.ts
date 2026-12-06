@@ -82,6 +82,14 @@ export interface CropHealth {
 
 export interface IrrigationRecommendation {
   soilMoisture: number; // percentage (e.g. 20% or 40%)
+  soilMoistureSource: string;
+  sensorConnected: boolean;
+  sensorReading: {
+    rawAdc: number | null;
+    voltage: number | null;
+    moisturePercent: number | null;
+    receivedAt: string;
+  } | null;
   irrigationStatus: 'Irrigate immediately' | 'Do not irrigate' | 'Normal';
   recommendedAction: string;
   recommendedTime: string;

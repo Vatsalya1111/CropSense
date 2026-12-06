@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .data import FALLBACK_SOIL_MOISTURE
-from .database import get_profile, save_profile
+from .database import (
+    get_latest_soil_sensor_reading,
+    get_profile,
+    save_profile,
+    save_soil_sensor_reading,
+)
 from .predictions import build_advisories, build_alerts, predict
 from .weather import get_weather
 
@@ -34,6 +40,9 @@ _weather_cache: dict | None = None
 _weather_cache_until: datetime | None = None
 _weather_cache_key: tuple[float, float, float] | None = None
 _weather_lock = asyncio.Lock()
+_soil_sensor_last_seen_at: datetime | None = None
+# Stop treating the sensor as live shortly after its regular updates stop.
+SOIL_SENSOR_MAX_AGE = timedelta(minutes=2)
 
 
 class FarmerInput(BaseModel):
@@ -70,6 +79,19 @@ class ProfileInput(BaseModel):
     farm: FarmInput
 
 
+class SoilSensorInput(BaseModel):
+    deviceId: str = Field(default="soil-sensor-1", min_length=1, max_length=100)
+    rawAdc: int | None = Field(default=None, ge=0, le=65535)
+    voltage: float | None = Field(default=None, ge=0, le=10)
+    moisturePercent: float | None = Field(default=None, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def has_reading(self) -> SoilSensorInput:
+        if self.rawAdc is None and self.voltage is None and self.moisturePercent is None:
+            raise ValueError("Provide rawAdc, voltage, or moisturePercent.")
+        return self
+
+
 def required_profile() -> dict:
     profile = get_profile()
     if profile is None:
@@ -98,14 +120,68 @@ async def current_report(language: str = "en") -> dict:
     profile = required_profile()
     farm = profile["farm"]
     weather = await current_weather(farm)
-    # Sensor integration is not available; this is a labeled sample estimate.
-    prediction = predict(weather, FALLBACK_SOIL_MOISTURE, "estimated fallback", farm, language)
+    sensor_reading = current_soil_sensor_reading()
+    soil_moisture = (
+        sensor_reading["moisturePercent"]
+        if sensor_reading and sensor_reading["moisturePercent"] is not None
+        else FALLBACK_SOIL_MOISTURE
+    )
+    if sensor_reading and sensor_reading["moisturePercent"] is not None:
+        soil_source = "sensor"
+    elif sensor_reading:
+        soil_source = "sensor uncalibrated"
+    else:
+        soil_source = "estimated fallback"
+    prediction = predict(weather, soil_moisture, soil_source, farm, language)
+    prediction["irrigation"]["sensorConnected"] = sensor_reading is not None
+    prediction["irrigation"]["sensorReading"] = (
+        {
+            "rawAdc": sensor_reading["rawAdc"],
+            "voltage": sensor_reading["voltage"],
+            "moisturePercent": sensor_reading["moisturePercent"],
+            "receivedAt": sensor_reading["receivedAt"],
+        }
+        if sensor_reading
+        else None
+    )
     return {
         "weather": weather,
         **prediction,
         "alerts": build_alerts(weather, prediction, language),
         "advisories": build_advisories(weather, prediction, language),
     }
+
+
+def calibrated_moisture(voltage: float | None) -> float | None:
+    """Convert voltage to a linear 0–100% estimate only when field calibration exists."""
+    dry_voltage = os.environ.get("CROPSENSE_SENSOR_DRY_VOLTAGE")
+    wet_voltage = os.environ.get("CROPSENSE_SENSOR_WET_VOLTAGE")
+    if voltage is None or dry_voltage is None or wet_voltage is None:
+        return None
+    try:
+        dry = float(dry_voltage)
+        wet = float(wet_voltage)
+    except ValueError:
+        return None
+    if dry == wet:
+        return None
+    return round(max(0.0, min(100.0, (dry - voltage) / (dry - wet) * 100)), 1)
+
+
+def current_soil_sensor_reading() -> dict | None:
+    """Return a reading received during this backend run and within the freshness window."""
+    if _soil_sensor_last_seen_at is None:
+        return None
+    reading = get_latest_soil_sensor_reading()
+    if reading is None:
+        return None
+    try:
+        datetime.fromisoformat(reading["receivedAt"])
+    except (TypeError, ValueError):
+        return None
+    if datetime.now(timezone.utc) - _soil_sensor_last_seen_at > SOIL_SENSOR_MAX_AGE:
+        return None
+    return reading
 
 
 def localized_weather(weather: dict, language: str) -> dict:
@@ -135,6 +211,34 @@ def localized_weather(weather: dict, language: str) -> dict:
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok", "service": "cropsense-api"}
+
+
+@app.post("/api/sensors/soil-moisture", status_code=201)
+def ingest_soil_sensor(payload: SoilSensorInput) -> dict:
+    global _soil_sensor_last_seen_at
+    moisture = payload.moisturePercent
+    if moisture is None:
+        moisture = calibrated_moisture(payload.voltage)
+    reading = save_soil_sensor_reading(
+        {
+            **payload.model_dump(by_alias=True),
+            "moisturePercent": moisture,
+            "receivedAt": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    _soil_sensor_last_seen_at = datetime.fromisoformat(reading["receivedAt"])
+    return {"accepted": True, "reading": reading}
+
+
+@app.get("/api/sensors/soil-moisture")
+def soil_sensor_status() -> dict:
+    reading = current_soil_sensor_reading()
+    return {
+        "connected": reading is not None,
+        "calibrated": bool(reading and reading["moisturePercent"] is not None),
+        "reading": reading,
+        "maxAgeMinutes": int(SOIL_SENSOR_MAX_AGE.total_seconds() / 60),
+    }
 
 
 @app.get("/api/farmer")

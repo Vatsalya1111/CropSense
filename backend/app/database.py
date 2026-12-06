@@ -64,8 +64,58 @@ def initialize_database() -> None:
                 soil_type TEXT NOT NULL,
                 irrigation_type TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS soil_sensor_reading (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_id TEXT NOT NULL,
+                raw_adc INTEGER,
+                voltage REAL,
+                moisture_percent REAL,
+                received_at TEXT NOT NULL
+            );
             """
         )
+
+
+def save_soil_sensor_reading(reading: dict) -> dict:
+    """Persist the latest device reading; recommendations use calibrated moisture only."""
+    initialize_database()
+    with _connection() as connection:
+        cursor = connection.execute(
+            """INSERT INTO soil_sensor_reading
+               (device_id, raw_adc, voltage, moisture_percent, received_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                reading["deviceId"],
+                reading.get("rawAdc"),
+                reading.get("voltage"),
+                reading.get("moisturePercent"),
+                reading["receivedAt"],
+            ),
+        )
+        reading_id = cursor.lastrowid
+        connection.execute(
+            """DELETE FROM soil_sensor_reading WHERE id NOT IN
+               (SELECT id FROM soil_sensor_reading ORDER BY id DESC LIMIT 500)"""
+        )
+    return {"id": reading_id, **reading}
+
+
+def get_latest_soil_sensor_reading() -> dict | None:
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM soil_sensor_reading ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row["id"],
+        "deviceId": row["device_id"],
+        "rawAdc": row["raw_adc"],
+        "voltage": row["voltage"],
+        "moisturePercent": row["moisture_percent"],
+        "receivedAt": row["received_at"],
+    }
 
 
 def get_profile() -> dict | None:

@@ -1,13 +1,16 @@
+import asyncio
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from backend.app import main
 from backend.app.database import get_profile, save_profile
+from backend.app.weather import fallback_weather
 
 
 PROFILE = {
@@ -41,6 +44,7 @@ PROFILE = {
 
 class ProfilePersistenceTests(unittest.TestCase):
     def setUp(self):
+        main._soil_sensor_last_seen_at = None
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         env = patch.dict(os.environ, {"CROPSENSE_DB_PATH": os.path.join(self.temp_dir.name, "profile.sqlite3")})
@@ -83,6 +87,66 @@ class ProfilePersistenceTests(unittest.TestCase):
         saved = save_profile(payload.farmer.model_dump(), payload.farm.model_dump(by_alias=True))
         self.assertEqual(saved["farm"]["areaUnit"], "acres")
         self.assertEqual(saved["farm"]["location"]["lng"], 76.6)
+
+    def test_sensor_reading_is_saved_and_used_when_calibrated(self):
+        payload = main.SoilSensorInput(deviceId="field-node", rawAdc=2310, voltage=1.87)
+        with patch.dict(os.environ, {"CROPSENSE_SENSOR_DRY_VOLTAGE": "3.0", "CROPSENSE_SENSOR_WET_VOLTAGE": "1.0"}):
+            response = main.ingest_soil_sensor(payload)
+        self.assertTrue(response["accepted"])
+        self.assertEqual(response["reading"]["rawAdc"], 2310)
+        self.assertEqual(response["reading"]["moisturePercent"], 56.5)
+        status = main.soil_sensor_status()
+        self.assertTrue(status["connected"])
+        self.assertTrue(status["calibrated"])
+        self.assertEqual(status["reading"]["deviceId"], "field-node")
+
+    def test_sensor_voltage_is_stored_without_inventing_moisture(self):
+        response = main.ingest_soil_sensor(main.SoilSensorInput(rawAdc=2200, voltage=1.8))
+        self.assertIsNone(response["reading"]["moisturePercent"])
+        status = main.soil_sensor_status()
+        self.assertTrue(status["connected"])
+        self.assertFalse(status["calibrated"])
+
+    def test_live_sensor_reading_is_exposed_in_irrigation_report(self):
+        main.ingest_soil_sensor(main.SoilSensorInput(rawAdc=2310, voltage=1.87, moisturePercent=47))
+        with (
+            patch.object(main, "required_profile", return_value=PROFILE),
+            patch.object(main, "current_weather", new=AsyncMock(return_value=fallback_weather())),
+        ):
+            report = asyncio.run(main.current_report())
+        self.assertTrue(report["irrigation"]["sensorConnected"])
+        self.assertEqual(report["irrigation"]["soilMoisture"], 47)
+        self.assertEqual(report["irrigation"]["soilMoistureSource"], "Live sensor reading")
+        self.assertEqual(report["irrigation"]["sensorReading"]["rawAdc"], 2310)
+
+    def test_persisted_reading_does_not_show_connected_after_backend_restart(self):
+        main.save_soil_sensor_reading(
+            {
+                "deviceId": "field-node",
+                "rawAdc": 2200,
+                "voltage": 1.8,
+                "moisturePercent": 40,
+                "receivedAt": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        self.assertFalse(main.soil_sensor_status()["connected"])
+
+    def test_sensor_disconnects_after_two_minutes_without_a_response(self):
+        main.ingest_soil_sensor(main.SoilSensorInput(moisturePercent=42))
+        main._soil_sensor_last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=2, seconds=1)
+        self.assertFalse(main.soil_sensor_status()["connected"])
+
+    def test_stale_sensor_reading_is_not_returned_as_current(self):
+        main.save_soil_sensor_reading(
+            {
+                "deviceId": "field-node",
+                "rawAdc": 2200,
+                "voltage": 1.8,
+                "moisturePercent": 40,
+                "receivedAt": "2020-01-01T00:00:00+00:00",
+            }
+        )
+        self.assertIsNone(main.current_soil_sensor_reading())
 
 
 if __name__ == "__main__":

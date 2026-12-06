@@ -12,7 +12,15 @@ export const IrrigationPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    irrigationService.getIrrigationRecommendation().then(setData).catch(() => setError('Irrigation recommendations are unavailable. Start the CropSense API and try again.'));
+    let active = true;
+    const refresh = () => {
+      irrigationService.getIrrigationRecommendation()
+        .then((next) => { if (active) { setData(next); setError(null); } })
+        .catch(() => { if (active && !data) setError('Irrigation recommendations are unavailable. Start the CropSense API and try again.'); });
+    };
+    refresh();
+    const interval = window.setInterval(refresh, 5000);
+    return () => { active = false; window.clearInterval(interval); };
   }, [t]);
 
   if (error) {
@@ -112,7 +120,7 @@ export const IrrigationPage: React.FC = () => {
               {data.soilMoisture}%
             </span>
           </div>
-          <SoilMoistureBar value={data.soilMoisture} />
+          <SoilMoistureBar value={data.soilMoisture} source={data.soilMoistureSource} />
         </div>
       </div>
     </div>

@@ -80,6 +80,14 @@ class PredictionTests(unittest.TestCase):
         self.assertEqual(result["irrigation"]["irrigationStatus"], "Normal")
         self.assertGreaterEqual(result["cropHealth"]["healthScore"], 70)
 
+    def test_uncalibrated_sensor_is_distinguished_from_disconnected_sensor(self):
+        result = predict(weather_fixture(27, 60, 20, 0), 32, "sensor uncalibrated", FARM)
+        self.assertEqual(
+            result["irrigation"]["soilMoistureSource"],
+            "Estimated, sensor needs calibration",
+        )
+        self.assertTrue(result["irrigation"]["isFallback"])
+
 
 if __name__ == "__main__":
     unittest.main()

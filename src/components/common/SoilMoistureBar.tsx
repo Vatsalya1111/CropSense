@@ -3,9 +3,10 @@ import { useI18n } from '../../i18n';
 
 interface SoilMoistureBarProps {
   value: number;
+  source: string;
 }
 
-export const SoilMoistureBar: React.FC<SoilMoistureBarProps> = ({ value }) => {
+export const SoilMoistureBar: React.FC<SoilMoistureBarProps> = ({ value, source }) => {
   const { t } = useI18n();
   const clampedValue = Math.max(0, Math.min(100, value));
   const label = clampedValue < 25 ? 'Dry' : clampedValue < 50 ? 'Good' : 'Wet';
@@ -27,7 +28,8 @@ export const SoilMoistureBar: React.FC<SoilMoistureBarProps> = ({ value }) => {
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#2b2f8f] inline-block" />{t('Wet')}</span>
       </div>
       <p className="mt-1.5 font-mono text-xs font-semibold text-[#585c6d] uppercase tracking-wide">
-        {t('Estimated, no sensor connected')}
+        <span className={`mr-2 inline-block h-2 w-2 rounded-full align-middle ${source === 'Live sensor reading' ? 'bg-emerald-600 animate-pulse' : 'bg-[#858585]'}`} />
+        <span className="inline-block transition-opacity duration-300">{t(source)}</span>
       </p>
     </div>
   );
