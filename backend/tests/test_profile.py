@@ -44,7 +44,6 @@ PROFILE = {
 
 class ProfilePersistenceTests(unittest.TestCase):
     def setUp(self):
-        main._soil_sensor_last_seen_at = None
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         env = patch.dict(os.environ, {"CROPSENSE_DB_PATH": os.path.join(self.temp_dir.name, "profile.sqlite3")})
@@ -119,7 +118,8 @@ class ProfilePersistenceTests(unittest.TestCase):
         self.assertEqual(report["irrigation"]["soilMoistureSource"], "Live sensor reading")
         self.assertEqual(report["irrigation"]["sensorReading"]["rawAdc"], 2310)
 
-    def test_persisted_reading_does_not_show_connected_after_backend_restart(self):
+    def test_persisted_recent_reading_stays_connected_across_instances(self):
+        # Serverless deployments (e.g. Vercel) do not share in-memory state across requests.
         main.save_soil_sensor_reading(
             {
                 "deviceId": "field-node",
@@ -129,11 +129,20 @@ class ProfilePersistenceTests(unittest.TestCase):
                 "receivedAt": datetime.now(timezone.utc).isoformat(),
             }
         )
-        self.assertFalse(main.soil_sensor_status()["connected"])
+        status = main.soil_sensor_status()
+        self.assertTrue(status["connected"])
+        self.assertEqual(status["reading"]["moisturePercent"], 40)
 
     def test_sensor_disconnects_after_two_minutes_without_a_response(self):
-        main.ingest_soil_sensor(main.SoilSensorInput(moisturePercent=42))
-        main._soil_sensor_last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=2, seconds=1)
+        main.save_soil_sensor_reading(
+            {
+                "deviceId": "field-node",
+                "rawAdc": 2200,
+                "voltage": 1.8,
+                "moisturePercent": 42,
+                "receivedAt": (datetime.now(timezone.utc) - timedelta(minutes=2, seconds=1)).isoformat(),
+            }
+        )
         self.assertFalse(main.soil_sensor_status()["connected"])
 
     def test_stale_sensor_reading_is_not_returned_as_current(self):
@@ -147,6 +156,35 @@ class ProfilePersistenceTests(unittest.TestCase):
             }
         )
         self.assertIsNone(main.current_soil_sensor_reading())
+
+    def test_database_calibration_round_trip_and_voltage_conversion(self):
+        cal_res = main.update_sensor_calibration(
+            main.SensorCalibrationInput(deviceId="field-node", dryVoltage=3.0, wetVoltage=1.0)
+        )
+        self.assertTrue(cal_res["configured"])
+        self.assertEqual(cal_res["calibration"]["source"], "database")
+
+        response = main.ingest_soil_sensor(main.SoilSensorInput(deviceId="field-node", rawAdc=2310, voltage=1.87))
+        self.assertEqual(response["reading"]["moisturePercent"], 56.5)
+        self.assertTrue(main.soil_sensor_status()["calibrationConfigured"])
+
+    def test_sensor_history_and_optional_api_key(self):
+        with patch.dict(os.environ, {"CROPSENSE_SENSOR_API_KEY": "secret-key"}):
+            with self.assertRaises(HTTPException) as err:
+                main.ingest_soil_sensor(main.SoilSensorInput(moisturePercent=35), x_sensor_key="wrong")
+            self.assertEqual(err.exception.status_code, 401)
+
+            accepted = main.ingest_soil_sensor(main.SoilSensorInput(moisturePercent=35), x_sensor_key="secret-key")
+            self.assertTrue(accepted["accepted"])
+
+        history = main.soil_sensor_history(limit=5)
+        self.assertEqual(len(history["readings"]), 1)
+        self.assertEqual(history["readings"][0]["moisturePercent"], 35)
+
+    def test_health_reports_database_mode(self):
+        health = main.health()
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["database"], "sqlite")
 
 
 if __name__ == "__main__":

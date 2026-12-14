@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date, datetime, timezone
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+logger = logging.getLogger(__name__)
 
 
 def _request_weather(farm: dict) -> dict:
@@ -178,5 +180,9 @@ def get_weather(farm: dict) -> dict:
         IndexError,
         OverflowError,
         json.JSONDecodeError,
-    ):
+    ) as exc:
+        logger.warning(
+            "Open-Meteo request failed (%s); using fallback weather",
+            type(exc).__name__,
+        )
         return fallback_weather()

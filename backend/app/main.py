@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .data import FALLBACK_SOIL_MOISTURE
 from .database import (
+    database_mode,
     get_latest_soil_sensor_reading,
     get_profile,
+    get_sensor_calibration,
+    get_soil_sensor_readings,
     save_profile,
+    save_sensor_calibration,
     save_soil_sensor_reading,
 )
 from .predictions import build_advisories, build_alerts, predict
@@ -28,11 +33,28 @@ except ImportError:
     # Tests and package imports may load it as ``backend.app.main`` instead.
     from ..ml.serve import refine_weather
 
+
+def _allowed_origins() -> list[str]:
+    origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    for env_var in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+        host = os.environ.get(env_var, "").strip()
+        if host:
+            origin = host if host.startswith("http") else f"https://{host}"
+            if origin not in origins:
+                origins.append(origin)
+    extra = os.environ.get("CROPSENSE_CORS_ORIGINS", "")
+    for item in extra.split(","):
+        origin = item.strip().rstrip("/")
+        if origin and origin not in origins:
+            origins.append(origin)
+    return origins
+
+
 app = FastAPI(title="CropSense API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET", "PUT"],
+    allow_origins=_allowed_origins(),
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -40,9 +62,19 @@ _weather_cache: dict | None = None
 _weather_cache_until: datetime | None = None
 _weather_cache_key: tuple[float, float, float] | None = None
 _weather_lock = asyncio.Lock()
-_soil_sensor_last_seen_at: datetime | None = None
 # Stop treating the sensor as live shortly after its regular updates stop.
 SOIL_SENSOR_MAX_AGE = timedelta(minutes=2)
+
+
+def _sensor_max_age() -> timedelta:
+    raw = os.environ.get("CROPSENSE_SENSOR_MAX_AGE_SECONDS")
+    if raw:
+        try:
+            seconds = max(10, int(raw))
+            return timedelta(seconds=seconds)
+        except ValueError:
+            pass
+    return SOIL_SENSOR_MAX_AGE
 
 
 class FarmerInput(BaseModel):
@@ -92,6 +124,18 @@ class SoilSensorInput(BaseModel):
         return self
 
 
+class SensorCalibrationInput(BaseModel):
+    deviceId: str = Field(default="soil-sensor-1", min_length=1, max_length=100)
+    dryVoltage: float = Field(ge=0, le=10)
+    wetVoltage: float = Field(ge=0, le=10)
+
+    @model_validator(mode="after")
+    def distinct_voltages(self) -> SensorCalibrationInput:
+        if self.dryVoltage == self.wetVoltage:
+            raise ValueError("dryVoltage and wetVoltage must be different.")
+        return self
+
+
 def required_profile() -> dict:
     profile = get_profile()
     if profile is None:
@@ -136,6 +180,7 @@ async def current_report(language: str = "en") -> dict:
     prediction["irrigation"]["sensorConnected"] = sensor_reading is not None
     prediction["irrigation"]["sensorReading"] = (
         {
+            "deviceId": sensor_reading["deviceId"],
             "rawAdc": sensor_reading["rawAdc"],
             "voltage": sensor_reading["voltage"],
             "moisturePercent": sensor_reading["moisturePercent"],
@@ -152,36 +197,71 @@ async def current_report(language: str = "en") -> dict:
     }
 
 
-def calibrated_moisture(voltage: float | None) -> float | None:
-    """Convert voltage to a linear 0–100% estimate only when field calibration exists."""
+def active_calibration() -> dict | None:
+    """Return active dry/wet voltage calibration from env vars or database."""
     dry_voltage = os.environ.get("CROPSENSE_SENSOR_DRY_VOLTAGE")
     wet_voltage = os.environ.get("CROPSENSE_SENSOR_WET_VOLTAGE")
-    if voltage is None or dry_voltage is None or wet_voltage is None:
+    if dry_voltage is not None and wet_voltage is not None:
+        try:
+            dry = float(dry_voltage)
+            wet = float(wet_voltage)
+            if dry != wet:
+                return {
+                    "deviceId": "env",
+                    "dryVoltage": dry,
+                    "wetVoltage": wet,
+                    "source": "environment",
+                    "updatedAt": None,
+                }
+        except ValueError:
+            pass
+    stored = get_sensor_calibration()
+    if stored and stored["dryVoltage"] != stored["wetVoltage"]:
+        return {**stored, "source": "database"}
+    return None
+
+
+def calibrated_moisture(voltage: float | None) -> float | None:
+    """Convert voltage to a linear 0–100% estimate only when field calibration exists."""
+    if voltage is None:
         return None
-    try:
-        dry = float(dry_voltage)
-        wet = float(wet_voltage)
-    except ValueError:
+    calibration = active_calibration()
+    if calibration is None:
         return None
-    if dry == wet:
-        return None
+    dry = calibration["dryVoltage"]
+    wet = calibration["wetVoltage"]
     return round(max(0.0, min(100.0, (dry - voltage) / (dry - wet) * 100)), 1)
 
 
 def current_soil_sensor_reading() -> dict | None:
-    """Return a reading received during this backend run and within the freshness window."""
-    if _soil_sensor_last_seen_at is None:
-        return None
+    """Return the latest reading from persistence if it arrived within the freshness window."""
     reading = get_latest_soil_sensor_reading()
     if reading is None:
         return None
     try:
-        datetime.fromisoformat(reading["receivedAt"])
+        received_at = datetime.fromisoformat(reading["receivedAt"])
     except (TypeError, ValueError):
         return None
-    if datetime.now(timezone.utc) - _soil_sensor_last_seen_at > SOIL_SENSOR_MAX_AGE:
+    if received_at.tzinfo is None:
+        received_at = received_at.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - received_at > _sensor_max_age():
         return None
     return reading
+
+
+def _verify_sensor_api_key(
+    x_sensor_key: str | None,
+    authorization: str | None,
+    api_key: str | None,
+) -> None:
+    expected = os.environ.get("CROPSENSE_SENSOR_API_KEY", "").strip()
+    if not expected:
+        return
+    provided = x_sensor_key or api_key
+    if not provided and authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing sensor API key.")
 
 
 def localized_weather(weather: dict, language: str) -> dict:
@@ -210,12 +290,21 @@ def localized_weather(weather: dict, language: str) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "cropsense-api"}
+    return {
+        "status": "ok",
+        "service": "cropsense-api",
+        "database": database_mode(),
+    }
 
 
 @app.post("/api/sensors/soil-moisture", status_code=201)
-def ingest_soil_sensor(payload: SoilSensorInput) -> dict:
-    global _soil_sensor_last_seen_at
+def ingest_soil_sensor(
+    payload: SoilSensorInput,
+    x_sensor_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    api_key: str | None = Query(default=None, alias="apiKey"),
+) -> dict:
+    _verify_sensor_api_key(x_sensor_key, authorization, api_key)
     moisture = payload.moisturePercent
     if moisture is None:
         moisture = calibrated_moisture(payload.voltage)
@@ -226,18 +315,48 @@ def ingest_soil_sensor(payload: SoilSensorInput) -> dict:
             "receivedAt": datetime.now(timezone.utc).isoformat(),
         }
     )
-    _soil_sensor_last_seen_at = datetime.fromisoformat(reading["receivedAt"])
     return {"accepted": True, "reading": reading}
 
 
 @app.get("/api/sensors/soil-moisture")
 def soil_sensor_status() -> dict:
     reading = current_soil_sensor_reading()
+    calibration = active_calibration()
     return {
         "connected": reading is not None,
         "calibrated": bool(reading and reading["moisturePercent"] is not None),
+        "calibrationConfigured": calibration is not None,
+        "requiresApiKey": bool(os.environ.get("CROPSENSE_SENSOR_API_KEY", "").strip()),
         "reading": reading,
-        "maxAgeMinutes": int(SOIL_SENSOR_MAX_AGE.total_seconds() / 60),
+        "maxAgeMinutes": round(_sensor_max_age().total_seconds() / 60, 1),
+    }
+
+
+@app.get("/api/sensors/soil-moisture/history")
+def soil_sensor_history(limit: int = Query(default=24, ge=1, le=200)) -> dict:
+    return {"readings": get_soil_sensor_readings(limit)}
+
+
+@app.get("/api/sensors/calibration")
+def sensor_calibration_status() -> dict:
+    calibration = active_calibration()
+    return {
+        "configured": calibration is not None,
+        "calibration": calibration,
+    }
+
+
+@app.put("/api/sensors/calibration")
+def update_sensor_calibration(payload: SensorCalibrationInput) -> dict:
+    saved = save_sensor_calibration(
+        dry_voltage=payload.dryVoltage,
+        wet_voltage=payload.wetVoltage,
+        updated_at=datetime.now(timezone.utc).isoformat(),
+        device_id=payload.deviceId,
+    )
+    return {
+        "configured": True,
+        "calibration": {**saved, "source": "database"},
     }
 
 

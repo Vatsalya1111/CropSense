@@ -6,11 +6,6 @@ from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 
-import joblib
-import pandas as pd
-
-from .features import build_features
-
 MODEL_VERSION = "cropsense-weather-v1"
 DEFAULT_ARTIFACT_PATH = Path(__file__).parent / "artifacts" / "weather_model.joblib"
 
@@ -19,6 +14,8 @@ DEFAULT_ARTIFACT_PATH = Path(__file__).parent / "artifacts" / "weather_model.job
 def _load_model(artifact_path: str) -> dict | None:
     """Load once per process; an absent or invalid artifact means no correction."""
     try:
+        import joblib
+
         artifact = joblib.load(artifact_path)
         if (
             not isinstance(artifact, dict)
@@ -47,6 +44,10 @@ def refine_weather(
         return weather
 
     try:
+        import pandas as pd
+
+        from .features import build_features
+
         location = farm["location"]
         rows = pd.DataFrame(
             [

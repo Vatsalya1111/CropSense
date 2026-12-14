@@ -80,11 +80,43 @@ export interface CropHealth {
   modelVersion: string;
 }
 
+export interface SoilSensorReading {
+  id?: number;
+  deviceId: string;
+  rawAdc: number | null;
+  voltage: number | null;
+  moisturePercent: number | null;
+  receivedAt: string;
+}
+
+export interface SoilSensorStatus {
+  connected: boolean;
+  calibrated: boolean;
+  calibrationConfigured: boolean;
+  requiresApiKey: boolean;
+  reading: SoilSensorReading | null;
+  maxAgeMinutes: number;
+}
+
+export interface SoilSensorCalibration {
+  deviceId: string;
+  dryVoltage: number;
+  wetVoltage: number;
+  source?: 'environment' | 'database';
+  updatedAt?: string | null;
+}
+
+export interface SoilSensorCalibrationResponse {
+  configured: boolean;
+  calibration: SoilSensorCalibration | null;
+}
+
 export interface IrrigationRecommendation {
   soilMoisture: number; // percentage (e.g. 20% or 40%)
   soilMoistureSource: string;
   sensorConnected: boolean;
   sensorReading: {
+    deviceId?: string;
     rawAdc: number | null;
     voltage: number | null;
     moisturePercent: number | null;

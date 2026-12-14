@@ -53,9 +53,13 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual(len(fallback["forecast"]), 5)
 
     def test_provider_failure_uses_fallback_weather(self):
-        with patch("backend.app.weather._request_weather", side_effect=OSError("offline")):
+        with (
+            self.assertLogs("backend.app.weather", level="WARNING") as logs,
+            patch("backend.app.weather._request_weather", side_effect=OSError("offline")),
+        ):
             result = get_weather(FARM)
         self.assertTrue(result["isFallback"])
+        self.assertIn("OSError", logs.output[0])
 
     def test_malformed_provider_payload_uses_fallback_weather(self):
         with patch("backend.app.weather._request_weather", return_value={"unexpected": True}):
