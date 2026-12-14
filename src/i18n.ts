@@ -141,6 +141,23 @@ const hindi: Record<string, string> = {
   Time: 'समय',
   Moisture: 'नमी',
   Uncalibrated: 'बिना कैलिब्रेशन',
+  'API Online': 'API चालू है',
+  'Could not connect to CropSense API': 'CropSense API से कनेक्ट नहीं हो सका',
+  'If you just connected Supabase Postgres on Vercel, ensure DATABASE_URL is set and redeploy.': 'यदि आपने अभी Vercel पर Supabase Postgres जोड़ा है, तो सुनिश्चित करें कि DATABASE_URL सेट है और फिर से डिप्लॉय करें।',
+  'Retrying...': 'पुनः प्रयास हो रहा है...',
+  'Retry Connection': 'कनेक्शन फिर से जाँचें',
+  'Check /api/health': '/api/health जाँचें',
+  'Agrometeorological Advisory': 'कृषि-मौसम सलाह प्रणाली',
+  'Hyperlocal weather, live soil sensing, and daily crop guidance.': 'स्थानीय मौसम, लाइव मिट्टी सेंसर और दैनिक फसल मार्गदर्शन।',
+  'Set up your farm once to get tailored irrigation decisions, crop health scores, weather forecasts, and live ESP32 soil moisture monitoring.': 'सिंचाई के निर्णय, फसल स्वास्थ्य स्कोर, मौसम पूर्वानुमान और लाइव ESP32 मिट्टी नमी निगरानी पाने के लिए एक बार अपना खेत सेट करें।',
+  'Hyperlocal Weather': 'स्थानीय मौसम',
+  '5-day field forecast, rainfall risk, and temperature tracking for your exact farm coordinates.': 'आपके खेत के सटीक स्थान के लिए 5-दिन का मौसम पूर्वानुमान, बारिश का जोखिम और तापमान।',
+  'Connect an external ESP32 or Arduino soil moisture probe over HTTP from anywhere.': 'बाहरी ESP32 या Arduino मिट्टी नमी सेंसर को HTTP से कहीं से भी जोड़ें।',
+  'Smart Irrigation': 'स्मार्ट सिंचाई',
+  'Clear daily watering decisions combining live soil moisture with expected rainfall.': 'लाइव मिट्टी की नमी और संभावित बारिश के आधार पर साफ़ सिंचाई निर्णय।',
+  'Alerts & Advisories': 'चेतावनियाँ और सलाह',
+  'Early warnings for heat stress, heavy rain, and crop protection in English and Hindi.': 'लू, भारी बारिश और फसल सुरक्षा के लिए अंग्रेज़ी और हिन्दी में समय पर चेतावनियाँ।',
+  'Back to Home': 'होम पर वापस जाएँ',
 };
 
 export function useI18n() {

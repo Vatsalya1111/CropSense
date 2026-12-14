@@ -14,7 +14,9 @@ export async function apiGet<T>(resource: string): Promise<T> {
   const query = new URLSearchParams({ language: currentLanguage() });
   const response = await fetch(`${API_BASE_URL}/${resource.replace(/^\//, '')}?${query}`);
   if (!response.ok) {
-    throw new Error(`CropSense API request failed (${response.status}) for ${resource}`);
+    const payload = await response.json().catch(() => null);
+    const detail = payload?.detail;
+    throw new Error(typeof detail === 'string' ? detail : `CropSense API request failed (${response.status}) for ${resource}`);
   }
   return response.json() as Promise<T>;
 }
