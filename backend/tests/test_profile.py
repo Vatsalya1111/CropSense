@@ -186,6 +186,17 @@ class ProfilePersistenceTests(unittest.TestCase):
         self.assertEqual(health["status"], "ok")
         self.assertEqual(health["database"], "sqlite")
 
+    def test_postgres_url_strips_supabase_non_libpq_params(self):
+        from backend.app.database import _postgres_url
+
+        raw = "postgres://user:pass@host:6543/postgres?sslmode=require&supa=base-pooler.x&pgbouncer=true"
+        with patch.dict(os.environ, {"POSTGRES_URL": raw}, clear=False):
+            os.environ.pop("DATABASE_URL", None)
+            self.assertEqual(
+                _postgres_url(),
+                "postgresql://user:pass@host:6543/postgres?sslmode=require",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

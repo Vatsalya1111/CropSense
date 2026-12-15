@@ -7,9 +7,11 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[1] / "cropsense.sqlite3"
 VERCEL_EPHEMERAL_DB_PATH = Path("/tmp/cropsense.sqlite3")
+_NON_LIBPQ_QUERY_PARAMS = {"supa", "pgbouncer"}
 
 _initialized_targets: set[str] = set()
 
@@ -19,7 +21,15 @@ def _postgres_url() -> str | None:
     if not url:
         return None
     if url.startswith("postgres://"):
-        return "postgresql://" + url[len("postgres://") :]
+        url = "postgresql://" + url[len("postgres://") :]
+    parsed = urlparse(url)
+    if parsed.query:
+        filtered_params = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if k not in _NON_LIBPQ_QUERY_PARAMS
+        ]
+        url = urlunparse(parsed._replace(query=urlencode(filtered_params)))
     return url
 
 
