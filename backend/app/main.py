@@ -9,11 +9,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .data import FALLBACK_SOIL_MOISTURE
 from .database import (
+    check_database_connection,
     database_mode,
     get_latest_soil_sensor_reading,
     get_profile,
@@ -51,6 +53,14 @@ def _allowed_origins() -> list[str]:
 
 
 app = FastAPI(title="CropSense API", version="0.1.0")
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"{type(exc).__name__}: {exc}"},
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins(),
@@ -290,11 +300,16 @@ def localized_weather(weather: dict, language: str) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {
-        "status": "ok",
+    db_ok, db_error = check_database_connection()
+    payload: dict = {
+        "status": "ok" if db_ok else "degraded",
         "service": "cropsense-api",
         "database": database_mode(),
+        "databaseOk": db_ok,
     }
+    if db_error:
+        payload["databaseError"] = db_error
+    return payload
 
 
 @app.post("/api/sensors/soil-moisture", status_code=201)

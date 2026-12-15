@@ -11,7 +11,22 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[1] / "cropsense.sqlite3"
 VERCEL_EPHEMERAL_DB_PATH = Path("/tmp/cropsense.sqlite3")
-_NON_LIBPQ_QUERY_PARAMS = {"supa", "pgbouncer"}
+_LIBPQ_QUERY_PARAMS = {
+    "sslmode",
+    "sslrootcert",
+    "sslcert",
+    "sslkey",
+    "connect_timeout",
+    "application_name",
+    "options",
+    "target_session_attrs",
+    "gssencmode",
+    "channel_binding",
+    "keepalives",
+    "keepalives_idle",
+    "keepalives_interval",
+    "keepalives_count",
+}
 
 _initialized_targets: set[str] = set()
 
@@ -27,7 +42,7 @@ def _postgres_url() -> str | None:
         filtered_params = [
             (k, v)
             for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-            if k not in _NON_LIBPQ_QUERY_PARAMS
+            if k in _LIBPQ_QUERY_PARAMS
         ]
         url = urlunparse(parsed._replace(query=urlencode(filtered_params)))
     return url
@@ -49,6 +64,17 @@ def database_mode() -> str:
     if os.environ.get("VERCEL") and not os.environ.get("CROPSENSE_DB_PATH"):
         return "ephemeral-sqlite"
     return "sqlite"
+
+
+def check_database_connection() -> tuple[bool, str | None]:
+    """Verify database connectivity without exposing credentials."""
+    try:
+        initialize_database()
+        with _connection() as connection:
+            connection.execute("SELECT 1")
+        return True, None
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
 
 
 def _target_key() -> str:
